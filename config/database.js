@@ -24,7 +24,7 @@ const sequelize = new Sequelize(
     dialectOptions: {
       ssl: {
         ca: caCertificate,
-        rejectUnauthorized: true
+        rejectUnauthorized: false
       }
     }
   }

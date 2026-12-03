@@ -5,7 +5,8 @@ const {
   createOrder,
   getMyOrders,
   getAdminDashboardStats,
-  getAllOrdersAdmin
+  getAllOrdersAdmin,
+  updateOrderStatus
 } = require("../controllers/orderController");
 
 const authMiddleware = require("../middleware/authMiddleware");
@@ -18,5 +19,7 @@ router.get("/my-orders", authMiddleware, getMyOrders);
 // Admin-Only Order Endpoints
 router.get("/admin/stats", authMiddleware, adminMiddleware, getAdminDashboardStats);
 router.get("/admin/all", authMiddleware, adminMiddleware, getAllOrdersAdmin);
+router.patch("/admin/:id/status", authMiddleware, adminMiddleware, updateOrderStatus);
+router.put("/admin/:id/status", authMiddleware, adminMiddleware, updateOrderStatus);
 
 module.exports = router;

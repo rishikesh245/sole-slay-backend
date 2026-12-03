@@ -149,7 +149,7 @@ const createOrder = async (req, res) => {
         mobile: mobile.trim(),
         address: address.trim(),
         total_amount: calculatedTotal.toFixed(2),
-        status: "Confirmed",
+        status: "Pending",
       },
       { transaction }
     );
@@ -182,6 +182,10 @@ const createOrder = async (req, res) => {
       email_dispatched: true,
       order: {
         id: order.id,
+        name: order.name,
+        email: order.email,
+        mobile: order.mobile,
+        address: order.address,
         total_amount: order.total_amount,
         status: order.status,
         created_at: order.createdAt,
@@ -330,9 +334,62 @@ const getAllOrdersAdmin = async (req, res) => {
   }
 };
 
+/**
+ * =========================================================
+ * UPDATE ORDER STATUS (Admin Only)
+ * Allows Admin to transition order from Pending to Confirmed,
+ * Shipped, Delivered, or Cancelled.
+ * =========================================================
+ */
+const updateOrderStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    const allowedStatuses = [
+      "Pending",
+      "Confirmed",
+      "Shipped",
+      "Delivered",
+      "Cancelled"
+    ];
+
+    if (!status || !allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        message: `Invalid status. Must be one of: ${allowedStatuses.join(", ")}`
+      });
+    }
+
+    const order = await Order.findByPk(id);
+    if (!order) {
+      return res.status(404).json({
+        message: `Order #${id} not found.`
+      });
+    }
+
+    order.status = status;
+    await order.save();
+
+    return res.status(200).json({
+      message: `Order #${id} status updated to ${status} successfully.`,
+      order: {
+        id: order.id,
+        status: order.status,
+        total_amount: order.total_amount
+      }
+    });
+  } catch (error) {
+    console.error("UPDATE ORDER STATUS ERROR:", error);
+    return res.status(500).json({
+      message: "Failed to update order status."
+    });
+  }
+};
+
 module.exports = {
   createOrder,
   getMyOrders,
   getAdminDashboardStats,
   getAllOrdersAdmin,
+  updateOrderStatus,
 };
