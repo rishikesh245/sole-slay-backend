@@ -5,6 +5,12 @@ const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
 
+const http = require("http");
+const { Server } = require("socket.io");
+const jwt = require("jsonwebtoken");
+const authMiddleware = require("./middleware/authMiddleware");
+const {User, ChatMessage} = require("./models");
+
 const cloudinary = require("./config/cloudinary");
 const sequelize = require("./config/database");
 
@@ -106,6 +112,54 @@ app.get("/", (req, res) => {
 });
 
 // =========================================================
+// 6. SOCKET.IO SETUP
+
+app.get("/api/chat/customers", authMiddleware, async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({ message: "Access denied" });
+    }
+
+    const users = await User.findAll({
+      where: { role: "user" },
+      attributes: ["id", "name", "email", "mobile"],
+      order: [["id", "DESC"]],
+    });
+
+    const allMessages = await ChatMessage.findAll({
+      order: [["createdAt", "DESC"]],
+    });
+
+    const latestMessages = {};
+
+    allMessages.forEach((msg) => {
+      if (!latestMessages[msg.userId]) {
+        latestMessages[msg.userId] = msg;
+      }
+    });
+
+    res.json(
+      users.map((user) => {
+        const latest = latestMessages[user.id];
+
+        return {
+          userId: String(user.id),
+          userName: user.name,
+          email: user.email,
+          mobile: user.mobile,
+          lastMessage: latest?.message || "",
+          lastMessageAt: latest?.createdAt || null,
+          hasMessages: Boolean(latest),
+        };
+      })
+    );
+  } catch (error) {
+    console.error("CUSTOMER LIST ERROR:", error);
+    res.status(500).json({ message: "Unable to load customers" });
+  }
+});
+
+// =========================================================
 // 6. GLOBAL ERROR HANDLING MIDDLEWARE (Leak Prevention)
 // =========================================================
 app.use((err, req, res, next) => {
@@ -128,7 +182,128 @@ app.use((err, req, res, next) => {
   });
 });
 
-// =========================================================
+// ==================================*======================
+const server = http.createServer(app);
+
+const io = new Server(server, {
+  cors: {
+    origin: (origin, callback) => {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin)  
+      ) {
+        return callback(null, true);
+      }
+
+      if (origin === process.env.FRONTEND_URL) {
+        return callback(null, true);
+      }
+
+      callback(new Error("Socket CORS blocked"));
+    },
+    methods: ["GET", "POST"],
+    credentials: true,
+  },
+});
+
+// Authenticate every socket using the existing JWT.
+io.use(async (socket, next) => {
+  try {
+    const token = socket.handshake.auth?.token;
+
+    if (!token) {
+      return next(new Error("Authentication required"));
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findByPk(decoded.id);
+
+    if (!user) {
+      return next(new Error("User not found"));
+    }
+
+    socket.data.user = {
+      id: user.id,
+      name: user.name,
+      role: user.role,
+    };
+
+    next();
+  } catch (error) {
+    next(new Error("Invalid or expired token"));
+  }
+});
+
+io.on("connection", (socket) => {
+  const currentUser = socket.data.user;
+
+  socket.on("chat:join", async () => {
+    if (currentUser.role === "admin") {
+      socket.join("admins");
+      return;
+    }
+
+    socket.join(`user:${currentUser.id}`);
+
+    const history = await ChatMessage.findAll({
+      where: { userId: currentUser.id },
+      order: [["createdAt", "ASC"]],
+    });
+
+    socket.emit("chat:history", history);
+  });
+
+  socket.on("chat:userMessage", async (data) => {
+    if (currentUser.role !== "user" || !data.message?.trim()) return;
+
+    const saved = await ChatMessage.create({
+      userId: currentUser.id,
+      userName: currentUser.name,
+      sender: "user",
+      message: data.message.trim(),
+    });
+
+    io.to("admins").emit("chat:newUserMessage", saved);
+    io.to(`user:${currentUser.id}`).emit("chat:receiveMessage", saved);
+  });
+
+  socket.on("chat:loadUser", async ({ userId }) => {
+    if (currentUser.role !== "admin" || !userId) return;
+
+    const history = await ChatMessage.findAll({
+      where: { userId: Number(userId) },
+      order: [["createdAt", "ASC"]],
+    });
+
+    socket.emit("chat:userHistory", {
+      userId: String(userId),
+      messages: history,
+    });
+  });
+
+  socket.on("chat:adminMessage", async (data) => {
+    if (currentUser.role !== "admin") return;
+
+    const { userId, message } = data;
+
+    if (!userId || !message?.trim()) return;
+
+    const customer = await User.findByPk(userId);
+
+    if (!customer || customer.role !== "user") return;
+
+    const saved = await ChatMessage.create({
+      userId: customer.id,
+      userName: "Admin",
+      sender: "admin",
+      message: message.trim(),
+    });
+
+    io.to(`user:${customer.id}`).emit("chat:receiveMessage", saved);
+    io.to("admins").emit("chat:adminReply", saved);
+  });
+});
+
 // 7. DATABASE & SERVER INITIALIZATION
 // =========================================================
 sequelize.authenticate()
@@ -146,6 +321,6 @@ sequelize.authenticate()
 const PORT = process.env.PORT || 5000;
 const HOST = "0.0.0.0";
 
-app.listen(PORT, HOST, () => {
+server.listen(PORT, HOST, () => {
   console.log(`Sole Slay API running at http://${HOST}:${PORT}`);
 });
