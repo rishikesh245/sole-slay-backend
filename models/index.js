@@ -6,6 +6,7 @@ const User = require("./User");
 const Order = require("./Order");
 const OrderItem = require("./OrderItem");
 const ChatMessage = require("./ChatMessage");
+const Notification = require("./Notification");
 
 
 Category.hasMany(Subcategory, {
@@ -68,5 +69,6 @@ module.exports = {
     User,
     Order,
     OrderItem,
-    ChatMessage
+    ChatMessage,
+    Notification
 };

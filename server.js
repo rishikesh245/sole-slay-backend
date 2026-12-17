@@ -15,6 +15,8 @@ const sequelize = require("./config/database");
 const indexRoute = require("./routes/indexRoute");
 const orderRoutes = require("./routes/orderRoutes");
 
+const notificationRoutes = require("./routes/notificationRoutes");
+
 const app = express();
 const PORT = process.env.PORT || 5001;
 const HOST = "0.0.0.0";
@@ -144,6 +146,7 @@ app.get("/api/chat/customers", authMiddleware, async (req, res) => {
 // =========================================================
 // 4. EXISTING API ROUTES
 // =========================================================
+app.use("/api/notifications", notificationRoutes);
 
 app.use("/api", indexRoute);
 app.use("/orders", orderRoutes);
@@ -201,6 +204,9 @@ const io = new Server(server, {
   pingInterval: 25000,
   pingTimeout: 20000,
 });
+
+//Share Socket.IO with controllers and routes.
+app.set("io", io);
 
 // =========================================================
 // 7. SOCKET AUTHENTICATION

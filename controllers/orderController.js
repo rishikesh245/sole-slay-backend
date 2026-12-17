@@ -1,4 +1,4 @@
-const { Order, OrderItem, Product, ProductImage, User } = require("../models");
+const { Order, OrderItem, Product, ProductImage, User, Notification } = require("../models");
 const sequelize = require("../config/database");
 const { sendOrderEmailBackend } = require("../services/emailService");
 
@@ -162,10 +162,34 @@ const createOrder = async (req, res) => {
 
     await OrderItem.bulkCreate(populatedOrderItems, { transaction });
 
+
+// 12. Create admin order notification.
+const notification = await Notification.create(
+  {
+    orderId: order.id,
+    title: `New Order #${order.id}`,
+    message: `${order.name} placed an order worth ₹${order.total_amount}`,
+    isRead: false,
+  },
+  { transaction }
+);
+
     // =======================================================
     // COMMIT TRANSACTION
     // =======================================================
     await transaction.commit();
+
+  
+  
+// Send real-time notification to connected admins.
+try {
+  const io = req.app.get("io");
+
+  io?.to("admins").emit("order:new", notification.toJSON());
+} catch (error) {
+  console.error("NOTIFICATION SOCKET ERROR:", error.message);
+}
+
 
     // Asynchronously dispatch real-time order confirmation email via EmailJS (non-blocking)
     sendOrderEmailBackend({
