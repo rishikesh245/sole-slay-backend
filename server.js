@@ -9,7 +9,7 @@ const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 
 const authMiddleware = require("./middleware/authMiddleware");
-const { User, ChatMessage } = require("./models");
+const { User, ChatMessage, Notification } = require("./models");
 const cloudinary = require("./config/cloudinary");
 const sequelize = require("./config/database");
 const indexRoute = require("./routes/indexRoute");
@@ -332,38 +332,90 @@ io.on("connection", (socket) => {
     }
   });
 
-  // Customer sends message.
-  socket.on("chat:userMessage", async (data, ack) => {
-    try {
-      if (user.role !== "user") {
-        return respond(socket, ack, false, "Access denied");
-      }
-
-      if (!validMessage(data?.message)) {
-        return respond(socket, ack, false, "Message must contain 1–2000 characters");
-      }
-
-      if (isRateLimited(user.id)) {
-        return respond(socket, ack, false, "Too many messages. Please wait");
-      }
-
-      const saved = await ChatMessage.create({
-        userId: user.id,
-        userName: user.name,
-        sender: "user",
-        message: data.message.trim(),
-      });
-
-      io.to("admins").emit("chat:newUserMessage", saved);
-      io.to(room).emit("chat:receiveMessage", saved);
-
-      respond(socket, ack, true, "Message sent", { messageId: saved.id });
-    } catch (error) {
-      console.error("USER MESSAGE ERROR:", error.message);
-      respond(socket, ack, false, "Unable to send message");
+  
+// Customer sends message.
+socket.on("chat:userMessage", async (data, ack) => {
+  try {
+    // Validate customer role.
+    if (user.role !== "user") {
+      return respond(socket, ack, false, "Access denied");
     }
-  });
 
+    // Validate message.
+    if (!validMessage(data?.message)) {
+      return respond(
+        socket,
+        ack,
+        false,
+        "Message must contain 1–2000 characters"
+      );
+    }
+
+    // Prevent message spam.
+    if (isRateLimited(user.id)) {
+      return respond(
+        socket,
+        ack,
+        false,
+        "Too many messages. Please wait"
+      );
+    }
+
+    const message = data.message.trim();
+
+    // Save message and notification in one transaction.
+    const { saved, notification } = await sequelize.transaction(
+      async (transaction) => {
+        const saved = await ChatMessage.create(
+          {
+            userId: user.id,
+            userName: user.name,
+            sender: "user",
+            message,
+          },
+          { transaction }
+        );
+
+        // Create admin chat notification.
+        const notification = await Notification.create(
+          {
+            type: "chat",
+            orderId: null,
+            userId: user.id,
+            chatMessageId: saved.id,
+            title: "New Customer Message",
+            message: `${user.name}: ${message}`,
+            isRead: false,
+          },
+          { transaction }
+        );
+
+        return { saved, notification };
+      }
+    );
+
+    // Preserve existing real-time chat functionality.
+    io.to("admins").emit("chat:newUserMessage", saved);
+    io.to(room).emit("chat:receiveMessage", saved);
+
+    // Send real-time notification to admins.
+    io.to("admins").emit(
+      "chat:notification",
+      notification.toJSON()
+    );
+
+    // Confirm successful message delivery.
+    respond(socket, ack, true, "Message sent", {
+      messageId: saved.id,
+    });
+  } catch (error) {
+    console.error("USER MESSAGE ERROR:", error.message);
+
+    respond(socket, ack, false, "Unable to send message");
+  }
+});
+
+  
   // Admin loads customer conversation.
   socket.on("chat:loadUser", async (data, ack) => {
     try {

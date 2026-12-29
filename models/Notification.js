@@ -13,8 +13,25 @@ const Notification = sequelize.define(
 
     orderId: {
       type: DataTypes.INTEGER,
-      allowNull: false,
+      allowNull: true,
       unique: true,
+    },
+
+     type: {
+      type: DataTypes.ENUM("order", "chat"),
+      allowNull: false,
+      defaultValue: "order",
+    },
+
+    userId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+
+    chatMessageId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      unique: "uq_notification_chat_message",
     },
 
     title: {
